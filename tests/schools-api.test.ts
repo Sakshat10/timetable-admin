@@ -4,7 +4,7 @@ import { ApiError, createApiClient } from "../src/lib/api/client.ts"
 import { createSchoolsApi, type CreateSchoolRequest } from "../src/lib/api/schools.ts"
 import { handlePlatformProxy } from "../src/lib/platform-proxy/handler.ts"
 import { OWNER_TOKEN, startMockBackend, type MockBackend } from "./helpers/mock-backend.ts"
-import { TEMP_PASSWORD, school, schoolsResponder, uuid, type MockSchool } from "./helpers/schools-backend.ts"
+import { REGISTRATION_CODE_PREFIX, school, schoolsResponder, uuid, type MockSchool } from "./helpers/schools-backend.ts"
 
 // The whole chain a browser uses: schools client -> same-origin proxy handler -> (mock) backend. The only thing replaced is the network hop from the browser to the
 // portal, so every request goes through the proxy's real path, origin and cookie rules.
@@ -37,8 +37,6 @@ const validCreate = (patch: Partial<CreateSchoolRequest> = {}): CreateSchoolRequ
   schoolName: "Greenfield High",
   shortCode: "GREENFIELD-HS",
   schoolType: "SECONDARY",
-  adminName: "Asha Rao",
-  adminEmail: "asha@greenfield.example",
   subscriptionPlan: "starter",
   subscriptionStatus: "TRIAL",
   subscriptionStartDate: "2026-12-06",
@@ -221,46 +219,43 @@ describe("school details", () => {
 })
 
 describe("create school", () => {
-  it("creates a school and returns the one-time credentials", async () => {
+  it("creates a school and returns its one-time registration code (no administrator, no temporary password)", async () => {
     const created = await makeApi().create(validCreate())
     assert.equal(created.schoolName, "Greenfield High")
     assert.equal(created.schoolCode, "GREENFIELD-HS")
-    assert.equal(created.adminEmail, "asha@greenfield.example")
-    assert.equal(created.temporaryPassword, TEMP_PASSWORD)
-    assert.equal(created.mustChangePassword, true)
+    assert.ok(created.registrationInvitation.registrationCode.startsWith(REGISTRATION_CODE_PREFIX))
+    assert.equal(created.registrationInvitation.status, "PENDING")
+    assert.equal(created.registrationInvitation.adminCount, 0)
+    assert.equal(created.registrationInvitation.canGenerate, false)
+    assert.ok(!("temporaryPassword" in created) && !("adminEmail" in created) && !("adminName" in created))
     assert.deepEqual(created.subscription, { plan: "starter", status: "TRIAL", startDate: "2026-12-06", endDate: "2027-12-06" })
     assert.match(created.schoolId, /^[0-9a-f-]{36}$/)
+    assert.deepEqual(schools.at(-1)!.admins, [], "no administrator is created with the school")
   })
 
-  it("sends exactly the backend's field names, through the proxy, with the owner's Origin and cookie", async () => {
+  it("sends exactly the backend's field names (no administrator fields), through the proxy, with the owner's Origin and cookie", async () => {
     await makeApi().create(validCreate())
     const sent = backend.requests.find((r) => r.method === "POST")!
     assert.equal(sent.url, "/api/platform/schools")
     assert.equal(sent.headers.origin, PORTAL)
     assert.equal(sent.headers.cookie, `owner_session=${OWNER_TOKEN}`)
-    assert.deepEqual(Object.keys(JSON.parse(sent.body) as object).sort(), [
-      "adminEmail",
-      "adminName",
-      "schoolName",
-      "schoolType",
-      "shortCode",
-      "subscriptionEndDate",
-      "subscriptionPlan",
-      "subscriptionStartDate",
-      "subscriptionStatus",
-    ])
+    assert.deepEqual(Object.keys(JSON.parse(sent.body) as object).sort(), ["schoolName", "schoolType", "shortCode", "subscriptionEndDate", "subscriptionPlan", "subscriptionStartDate", "subscriptionStatus"])
   })
 
-  it("never lets the client supply the school id", async () => {
+  it("never lets the client supply the school id, and the backend refuses the old administrator fields", async () => {
     await assert.rejects(
       makeApi().create({ ...validCreate(), schoolId: uuid(77) } as unknown as CreateSchoolRequest),
       (e: unknown) => e instanceof ApiError && e.kind === "validation" && "schoolId" in e.fieldErrors
     )
+    await assert.rejects(
+      makeApi().create({ ...validCreate(), adminEmail: "a@b.example" } as unknown as CreateSchoolRequest),
+      (e: unknown) => e instanceof ApiError && e.kind === "validation" && "adminEmail" in e.fieldErrors
+    )
   })
 
-  it("maps the backend's validation errors to the fields they belong to (missing e-mail, unsupported status, bad dates)", async () => {
+  it("maps the backend's validation errors to the fields they belong to (missing name, unsupported status, bad dates)", async () => {
     const api = makeApi()
-    await assert.rejects(api.create(validCreate({ adminEmail: "" })), (e: unknown) => e instanceof ApiError && e.kind === "validation" && e.fieldErrors.adminEmail?.[0] === "adminEmail is required")
+    await assert.rejects(api.create(validCreate({ schoolName: "" })), (e: unknown) => e instanceof ApiError && e.kind === "validation" && e.fieldErrors.schoolName?.[0] === "schoolName is required")
     await assert.rejects(
       api.create(validCreate({ subscriptionStatus: "EXPIRED" as unknown as "TRIAL" })),
       (e: unknown) => e instanceof ApiError && e.kind === "validation" && e.fieldErrors.subscriptionStatus !== undefined
@@ -279,19 +274,19 @@ describe("create school", () => {
     assert.equal(schools.filter((s) => s.code === "GREENFIELD-HS").length, 1)
   })
 
-  it("refuses a response without a temporary password rather than showing a school with no way in", async () => {
+  it("refuses a response without a registration code rather than showing a school with no way in", async () => {
     backend.respond(() => ({
       status: 201,
-      body: { success: true, message: "ok", data: { schoolId: uuid(9), schoolName: "X", schoolCode: "X", schoolType: "PRIMARY", adminId: uuid(10), adminName: "A", adminEmail: "a@x.example", mustChangePassword: true, subscription: null } },
+      body: { success: true, message: "ok", data: { schoolId: uuid(9), schoolName: "X", schoolCode: "X", schoolType: "PRIMARY", subscription: null, registrationInvitation: { schoolId: uuid(9), status: "PENDING", createdAt: "2026-12-06T12:00:00.000Z", expiresAt: "2026-12-07T12:00:00.000Z", consumedAt: null, revokedAt: null, adminCount: 0, canGenerate: false } } },
     }))
     await assert.rejects(makeApi().create(validCreate()), (e: unknown) => e instanceof ApiError && e.kind === "unexpected")
   })
 
-  it("does not echo the temporary password in any error", async () => {
+  it("does not echo a registration code in any error", async () => {
     const api = makeApi()
     const errors: unknown[] = []
     await api.create(validCreate())
-    for (const attempt of [validCreate(), validCreate({ adminEmail: "" })]) {
+    for (const attempt of [validCreate(), validCreate({ schoolName: "" })]) {
       try {
         await api.create(attempt)
       } catch (error) {
@@ -299,7 +294,65 @@ describe("create school", () => {
       }
     }
     assert.equal(errors.length, 2)
-    for (const error of errors) assert.ok(!JSON.stringify(error, Object.getOwnPropertyNames(error as object)).includes(TEMP_PASSWORD))
+    for (const error of errors) assert.ok(!JSON.stringify(error, Object.getOwnPropertyNames(error as object)).includes(REGISTRATION_CODE_PREFIX))
+  })
+})
+
+describe("registration invitations", () => {
+  const pending = (n: number) => school(n, { admins: [], invitation: { createdAt: "2026-12-06T10:00:00.000Z", expiresAt: "2026-12-07T10:00:00.000Z", consumedAt: null, revokedAt: null } })
+
+  it("reads the status (never the code): CONSUMED for a school whose administrator registered, NONE for one without any code", async () => {
+    const api = makeApi()
+    const consumed = await api.getInvitation(uuid(1))
+    assert.equal(consumed.status, "CONSUMED")
+    assert.equal(consumed.adminCount, 1)
+    assert.equal(consumed.canGenerate, false)
+    assert.ok(!("registrationCode" in consumed))
+    schools.push(school(40, { admins: [], invitation: null }))
+    const none = await api.getInvitation(uuid(40))
+    assert.deepEqual([none.status, none.canGenerate, none.createdAt], ["NONE", true, null])
+    assert.equal(backend.requests.at(-1)!.url, `/api/platform/schools/${uuid(40)}/registration-invitation`)
+  })
+
+  it("revokes a pending code, then generates a new one (shown once), with the owner's Origin and no body", async () => {
+    schools.push(pending(41))
+    const api = makeApi()
+    const revoked = await api.revokeInvitation(uuid(41))
+    assert.equal(revoked.status, "REVOKED")
+    assert.equal(revoked.canGenerate, true)
+    const sent = backend.requests.at(-1)!
+    assert.equal(sent.url, `/api/platform/schools/${uuid(41)}/registration-invitation/revoke`)
+    assert.equal(sent.method, "POST")
+    assert.equal(sent.headers.origin, PORTAL)
+    assert.ok(sent.body === "" || sent.body === "{}")
+    const issued = await api.generateInvitation(uuid(41))
+    assert.equal(issued.status, "PENDING")
+    assert.ok(issued.registrationCode.startsWith(REGISTRATION_CODE_PREFIX))
+    assert.equal(backend.requests.at(-1)!.url, `/api/platform/schools/${uuid(41)}/registration-invitation`)
+    assert.equal((await api.getInvitation(uuid(41))).status, "PENDING")
+  })
+
+  it("passes the backend's refusals through as conflicts with their codes: a pending code, a school with an administrator, nothing to revoke", async () => {
+    schools.push(pending(42))
+    const api = makeApi()
+    await assert.rejects(api.generateInvitation(uuid(42)), (e: unknown) => e instanceof ApiError && e.kind === "conflict" && e.code === "INVITATION_PENDING")
+    await assert.rejects(api.generateInvitation(uuid(1)), (e: unknown) => e instanceof ApiError && e.kind === "conflict" && e.code === "SCHOOL_HAS_ADMIN")
+    await assert.rejects(api.revokeInvitation(uuid(1)), (e: unknown) => e instanceof ApiError && e.kind === "conflict" && e.code === "NO_PENDING_INVITATION")
+    await assert.rejects(api.getInvitation(uuid(99)), (e: unknown) => e instanceof ApiError && e.kind === "not-found")
+  })
+
+  it("refuses a generation reply without a code, and never builds a path from an unchecked id", async () => {
+    backend.respond(() => ({ status: 201, body: { success: true, message: "ok", data: { schoolId: uuid(1), status: "PENDING", createdAt: "x", expiresAt: "y", consumedAt: null, revokedAt: null, adminCount: 0, canGenerate: false } } }))
+    await assert.rejects(makeApi().generateInvitation(uuid(1)), (e: unknown) => e instanceof ApiError && e.kind === "unexpected")
+    await assert.rejects(makeApi().generateInvitation("../../admin/login"), /must be a UUID/)
+  })
+
+  it("the owner proxy marks the code responses no-store", async () => {
+    schools.push(school(43, { admins: [], invitation: null }))
+    const headers = new Headers({ Cookie: `owner_session=${OWNER_TOKEN}`, Origin: PORTAL })
+    const response = await handlePlatformProxy(new Request(`${PORTAL}/api/platform/schools/${uuid(43)}/registration-invitation`, { method: "POST", headers }), ["schools", uuid(43), "registration-invitation"], { env: env() })
+    assert.equal(response.status, 201)
+    assert.equal(response.headers.get("cache-control"), "no-store")
   })
 })
 

@@ -1,15 +1,28 @@
 // A stateful stand-in for the backend's /api/platform/schools* routes, written from the backend's route and schema files (platform-school.*, platform-subscription.*,
-// platform-school-admin.*): same envelope, same filters and paging, same 400/401/403/404/409 behaviour, same one-time temporary password. It is the contract reference
+// platform-school-admin.*, registration-invitation.*): same envelope, same filters and paging, same 400/401/403/404/409 behaviour, same one-time registration code and
+// temporary password (reset). It is the contract reference
 // for the tests, so a test that passes here means the portal agrees with the backend's documented behaviour. Nothing talks to a database or the network.
 
 import { OWNER_TOKEN, ownerAuthResponder, type Recorded, type Reply, type Responder } from "./mock-backend.ts"
 
 /** The one value that must never appear in a log, a cache, storage or a page payload. */
 export const TEMP_PASSWORD = "Zk7-TEMP-PASSWORD-SENTINEL-9f3a"
+/** Every registration code the mock issues starts with this (backend format: stk_ + 43 characters). Same rule: never in a log, cache, storage or page payload. */
+export const REGISTRATION_CODE_PREFIX = "stk_REGCODE-SENTINEL-"
+let codeN = 0
+const nextCode = (): string => `${REGISTRATION_CODE_PREFIX}${String(++codeN).padStart(22, "0")}`
+
+export interface MockInvitation {
+  createdAt: string
+  expiresAt: string
+  consumedAt: string | null
+  revokedAt: string | null
+}
 
 export interface MockAdmin {
   id: string
-  name: string
+  /** null: registered with a code, without a name. */
+  name: string | null
   email: string
   isActive: boolean
   mustChangePassword: boolean
@@ -25,6 +38,8 @@ export interface MockSchool {
   createdAt: string
   subscription: { plan: string; status: string; startDate: string; endDate: string } | null
   admins: MockAdmin[]
+  /** The school's registration invitation row (the code is never kept: only what the backend stores besides its hash). null: none issued. */
+  invitation: MockInvitation | null
   events: Array<{ id: string; action: string; actorType: string; actorId: string | null; targetType: string; targetId: string; createdAt: string }>
 }
 
@@ -43,9 +58,29 @@ export function school(n: number, patch: Partial<MockSchool> = {}): MockSchool {
     admins: [
       { id: uuid(1000 + n), name: `Admin ${n}`, email: `admin${n}@sentinel-${n}.example`, isActive: true, mustChangePassword: true, passwordChangedAt: null, createdAt: "2026-01-15T09:30:00.000Z" },
     ],
+    // the fixture school's administrator registered with the school's code
+    invitation: { createdAt: "2026-01-15T09:00:00.000Z", expiresAt: "2026-01-16T09:00:00.000Z", consumedAt: "2026-01-15T09:30:00.000Z", revokedAt: null },
     events: [{ id: uuid(2000 + n), action: "SCHOOL_CREATED", actorType: "PLATFORM_OWNER", actorId: uuid(1), targetType: "SCHOOL", targetId: id, createdAt: "2026-01-15T09:30:00.000Z" }],
     ...patch,
   }
+}
+
+/** The backend's status rule (registration-invitation.service.ts invitationStatus), against a fixed "now" so the tests are stable. */
+export const MOCK_NOW = "2026-12-06T12:00:00.000Z"
+export function invitationStatusOf(inv: MockInvitation | null): "NONE" | "PENDING" | "CONSUMED" | "REVOKED" | "EXPIRED" {
+  if (!inv) return "NONE"
+  if (inv.consumedAt) return "CONSUMED"
+  if (inv.revokedAt) return "REVOKED"
+  if (inv.expiresAt <= MOCK_NOW) return "EXPIRED"
+  return "PENDING"
+}
+const invitationView = (s: MockSchool) => {
+  const status = invitationStatusOf(s.invitation)
+  return { schoolId: s.id, status, createdAt: s.invitation?.createdAt ?? null, expiresAt: s.invitation?.expiresAt ?? null, consumedAt: s.invitation?.consumedAt ?? null, revokedAt: s.invitation?.revokedAt ?? null, adminCount: s.admins.length, canGenerate: status !== "PENDING" && s.admins.length === 0 }
+}
+const issue = (s: MockSchool) => {
+  s.invitation = { createdAt: MOCK_NOW, expiresAt: "2026-12-07T12:00:00.000Z", consumedAt: null, revokedAt: null }
+  return { ...invitationView(s), registrationCode: nextCode() }
 }
 
 const json = (status: number, body: unknown, headers?: Record<string, string>): Reply => ({ status, body, ...(headers ? { headers } : {}) })
@@ -101,6 +136,7 @@ export function schoolsResponder(options: SchoolsBackendOptions): Responder {
       return json(200, { success: true, message: "Administrators retrieved successfully", data: found.admins.map((a) => ({ ...a, schoolId: found.id })) })
     }
     if ((sub === "suspend" || sub === "reactivate") && request.method === "PATCH") return lifecycle(found, sub, request.body)
+    if (sub === "registration-invitation") return invitationRoute(found, request.method, parts[3], request.body)
     return failure(404, "Route not found")
   }
 }
@@ -125,7 +161,7 @@ function list(schools: MockSchool[], q: URLSearchParams): Reply {
   return json(200, { success: true, message: "Schools retrieved successfully", data, meta: { total: rows.length, limit, offset } })
 }
 
-const REQUIRED = ["schoolName", "shortCode", "schoolType", "adminName", "adminEmail", "subscriptionPlan", "subscriptionStartDate", "subscriptionEndDate"] as const
+const REQUIRED = ["schoolName", "shortCode", "schoolType", "subscriptionPlan", "subscriptionStartDate", "subscriptionEndDate"] as const
 const KNOWN = new Set<string>([...REQUIRED, "subscriptionStatus"])
 
 function create(schools: MockSchool[], raw: string): Reply {
@@ -139,7 +175,6 @@ function create(schools: MockSchool[], raw: string): Reply {
   for (const key of Object.keys(body)) if (!KNOWN.has(key)) errors[key] = ["Unrecognized key"] // strict: a caller-supplied id is refused
   for (const key of REQUIRED) if (typeof body[key] !== "string" || String(body[key]).trim() === "") errors[key] = [`${key} is required`]
   if (body.subscriptionStatus !== undefined && body.subscriptionStatus !== "TRIAL" && body.subscriptionStatus !== "ACTIVE") errors.subscriptionStatus = ["Invalid option: expected one of TRIAL|ACTIVE"]
-  if (typeof body.adminEmail === "string" && body.adminEmail !== "" && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(body.adminEmail)) errors.adminEmail = ["Invalid email format"]
   if (typeof body.subscriptionStartDate === "string" && typeof body.subscriptionEndDate === "string" && body.subscriptionEndDate < body.subscriptionStartDate) errors.subscriptionEndDate = ["subscriptionEndDate must not be before subscriptionStartDate"]
   if (Object.keys(errors).length > 0) return failure(400, "Validation failed", { errors })
   const code = String(body.shortCode).trim().toUpperCase()
@@ -152,25 +187,42 @@ function create(schools: MockSchool[], raw: string): Reply {
     schoolType: String(body.schoolType),
     createdAt: "2026-12-06T10:00:00.000Z",
     subscription: { plan: String(body.subscriptionPlan), status: String(body.subscriptionStatus ?? "ACTIVE"), startDate: String(body.subscriptionStartDate), endDate: String(body.subscriptionEndDate) },
-    admins: [{ id: uuid(1500 + n), name: String(body.adminName), email: String(body.adminEmail).toLowerCase(), isActive: true, mustChangePassword: true, passwordChangedAt: null, createdAt: "2026-12-06T10:00:00.000Z" }],
+    admins: [],
+    invitation: null,
   })
   schools.push(created)
-  return json(201, {
-    success: true,
-    message: "School created. The temporary password is shown only once",
-    data: {
-      schoolId: created.id,
-      schoolName: created.name,
-      schoolCode: created.code,
-      schoolType: created.schoolType,
-      adminId: created.admins[0]!.id,
-      adminName: created.admins[0]!.name,
-      adminEmail: created.admins[0]!.email,
-      temporaryPassword: TEMP_PASSWORD,
-      mustChangePassword: true,
-      subscription: created.subscription,
+  const registrationInvitation = issue(created)
+  return json(
+    201,
+    {
+      success: true,
+      message: "School created. The registration code is shown only once",
+      data: { schoolId: created.id, schoolName: created.name, schoolCode: created.code, schoolType: created.schoolType, subscription: created.subscription, registrationInvitation },
     },
-  })
+    { "cache-control": "no-store" }
+  )
+}
+
+/** GET / POST .../registration-invitation and POST .../registration-invitation/revoke, with the backend's 409 codes. Generate and revoke take no body. */
+function invitationRoute(found: MockSchool, method: string, action: string | undefined, raw: string): Reply {
+  if (action === undefined && method === "GET") return json(200, { success: true, message: "Registration invitation retrieved successfully", data: invitationView(found) })
+  if (method !== "POST" || (action !== undefined && action !== "revoke")) return failure(404, "Route not found")
+  let body: Record<string, unknown> = {}
+  try {
+    body = raw ? (JSON.parse(raw) as Record<string, unknown>) : {}
+  } catch {
+    return failure(400, "Body is not valid JSON")
+  }
+  if (Object.keys(body).length > 0) return failure(400, "Validation failed", { errors: { "": [`Unrecognized key: ${Object.keys(body).join(", ")}`] } })
+  const status = invitationStatusOf(found.invitation)
+  if (action === "revoke") {
+    if (status !== "PENDING") return failure(409, "This school has no pending registration code to revoke", { code: "NO_PENDING_INVITATION" })
+    found.invitation = { ...found.invitation!, revokedAt: MOCK_NOW }
+    return json(200, { success: true, message: "The registration code was revoked. It can no longer be used", data: invitationView(found) })
+  }
+  if (status === "PENDING") return failure(409, "This school already has a pending registration code. Revoke it before generating a new one", { code: "INVITATION_PENDING" })
+  if (found.admins.length > 0) return failure(409, "This school already has an administrator. An invitation only registers the first one; that administrator adds others", { code: "SCHOOL_HAS_ADMIN" })
+  return json(201, { success: true, message: "A new registration code was generated. It is shown only once", data: issue(found) }, { "cache-control": "no-store" })
 }
 
 function lifecycle(found: MockSchool, action: "suspend" | "reactivate", raw: string): Reply {

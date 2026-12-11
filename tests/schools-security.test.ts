@@ -9,7 +9,7 @@ import { gateOutcome } from "../src/lib/auth/gate.ts"
 import { handlePlatformProxy } from "../src/lib/platform-proxy/handler.ts"
 import { fetchOwnerSession } from "../src/lib/platform-proxy/session.ts"
 import { OWNER_TOKEN, startMockBackend, type MockBackend } from "./helpers/mock-backend.ts"
-import { TEMP_PASSWORD, school, schoolsResponder, uuid, type MockSchool } from "./helpers/schools-backend.ts"
+import { REGISTRATION_CODE_PREFIX, school, schoolsResponder, uuid, type MockSchool } from "./helpers/schools-backend.ts"
 
 const PORTAL = "http://localhost:3001"
 const ROOT = join(import.meta.dirname, "..")
@@ -139,11 +139,14 @@ const LIVE_COMPONENTS = [
   "create-school-fields",
   "create-school-form",
   "created-school-result",
+  "generate-registration-code",
+  "registration-code-panel",
   "school-actions-menu",
   "school-badges",
   "school-detail-actions",
   "school-detail-sections",
   "school-detail-view",
+  "school-registration-section",
   "school-status-confirm",
   "schools-browser",
   "schools-table",
@@ -183,13 +186,38 @@ describe("source guarantees for the integrated flows", () => {
     }
   })
 
-  it("the temporary password is mentioned only where it is received and displayed", () => {
+  it("no school flow handles a temporary password any more (creation issues a registration code; only the administrator reset issues a password)", () => {
     const mentions = ALL_LIVE.filter((file) => /temporaryPassword/.test(stripComments(read(file)))).map(rel).sort()
-    assert.deepEqual(mentions, ["src/components/schools/created-school-result.tsx", "src/lib/api/schools.ts"])
+    assert.deepEqual(mentions, [])
   })
 
-  it("creating a school is not a query or a mutation, so the password can never be in a React Query cache", () => {
-    for (const file of ["create-school-form", "created-school-result"]) {
+  it("the registration code is mentioned only where it is received and displayed", () => {
+    const mentions = ALL_LIVE.filter((file) => /registrationCode/.test(stripComments(read(file)))).map(rel).sort()
+    assert.deepEqual(mentions, [
+      "src/components/schools/created-school-result.tsx",
+      "src/components/schools/generate-registration-code.tsx",
+      "src/components/schools/registration-code-panel.tsx",
+      "src/lib/api/schools.ts",
+      "src/lib/schools/invitation.ts",
+    ])
+  })
+
+  it("the code is never toasted, put in a URL or a router call, and the screens that hold it drop it and warn before the tab is left", () => {
+    for (const file of ["created-school-result", "generate-registration-code", "registration-code-panel", "school-registration-section"]) {
+      const code = stripComments(read(join(ROOT, "src/components/schools", `${file}.tsx`)))
+      assert.ok(!/toast[.\w]*\([^)]*registrationCode/.test(code), `${file} must not toast the code`)
+      assert.ok(!/router\.(push|replace)\([^)]*registrationCode|href=\{[^}]*registrationCode/.test(code), `${file} must not put the code in a URL`)
+    }
+    const generator = stripComments(read(join(ROOT, "src/components/schools/generate-registration-code.tsx")))
+    assert.match(generator, /setIssued\(null\)/)
+    assert.match(generator, /beforeunload/)
+    assert.match(generator, /inFlight/)
+    assert.match(stripComments(read(join(ROOT, "src/components/schools/created-school-result.tsx"))), /beforeunload/)
+    assert.ok(!/registrationCode|generateInvitation/.test(stripComments(read(join(ROOT, "src/components/schools/school-registration-section.tsx")))), "the status section (a query) never touches the code")
+  })
+
+  it("creating a school or generating a code is not a query or a mutation, so the code can never be in a React Query cache", () => {
+    for (const file of ["create-school-form", "created-school-result", "generate-registration-code", "registration-code-panel"]) {
       const code = stripComments(read(join(ROOT, "src/components/schools", `${file}.tsx`)))
       assert.ok(!/\buseMutation\b|\buseQuery\b|setQueryData|setQueriesData|\.(fetchQuery|prefetchQuery|ensureQueryData)\(/.test(code), `${file} must not use a query or mutation`)
     }
@@ -203,7 +231,7 @@ describe("source guarantees for the integrated flows", () => {
   })
 })
 
-describe("the temporary password stays out of logs, caches and error text", () => {
+describe("the registration code stays out of logs, caches and error text", () => {
   const consoleMethods = ["log", "info", "warn", "error", "debug", "trace"] as const
   let spies: Array<ReturnType<typeof mock.method>>
   beforeEach(() => {
@@ -217,32 +245,34 @@ describe("the temporary password stays out of logs, caches and error text", () =
     schoolName: "Logging Test",
     shortCode: "LOGGING-1",
     schoolType: "PRIMARY",
-    adminName: "A",
-    adminEmail: "a@logging.example",
     subscriptionPlan: "starter",
     subscriptionStatus: "TRIAL",
     subscriptionStartDate: "2026-12-06",
     subscriptionEndDate: "2027-12-06",
   } as const
 
-  it("creating a school logs nothing that contains the password or the session token, on success or on failure", async () => {
+  it("creating a school and generating codes log nothing that contains a code or the session token, on success or on failure", async () => {
     const api = createSchoolsApi(createApiClient({ fetchImpl: browserFetch(OWNER_TOKEN) }))
     await api.create(body)
     await api.create(body).catch(() => undefined) // duplicate code
-    await api.create({ ...body, shortCode: "LOGGING-2", adminEmail: "" }).catch(() => undefined) // validation
+    await api.create({ ...body, shortCode: "LOGGING-2", schoolName: "" }).catch(() => undefined) // validation
+    const created = schools.find((s) => s.code === "LOGGING-1")!
+    await api.revokeInvitation(created.id)
+    await api.generateInvitation(created.id)
+    await api.generateInvitation(created.id).catch(() => undefined) // 409 INVITATION_PENDING
     backend.respond(() => ({ status: 502, body: { success: false, message: "bad gateway" } }))
     await api.create({ ...body, shortCode: "LOGGING-3" }).catch(() => undefined)
     const text = loggedText()
-    assert.ok(!text.includes(TEMP_PASSWORD), "password in a log")
+    assert.ok(!text.includes(REGISTRATION_CODE_PREFIX), "registration code in a log")
     assert.ok(!text.includes(OWNER_TOKEN), "session token in a log")
   })
 
-  it("the creation response is marked no-store by the proxy, so no intermediary or browser cache keeps the password", async () => {
+  it("the creation response is marked no-store by the proxy, so no intermediary or browser cache keeps the code", async () => {
     const headers = new Headers({ Cookie: `owner_session=${OWNER_TOKEN}`, Origin: PORTAL, "Content-Type": "application/json" })
     const response = await handlePlatformProxy(new Request(`${PORTAL}/api/platform/schools`, { method: "POST", headers, body: JSON.stringify(body) }), ["schools"], { env: env() })
     assert.equal(response.status, 201)
     assert.equal(response.headers.get("cache-control"), "no-store")
-    assert.ok((await response.text()).includes(TEMP_PASSWORD), "the browser does receive it, once, in the response body")
+    assert.ok((await response.text()).includes(REGISTRATION_CODE_PREFIX), "the browser does receive it, once, in the response body")
   })
 
   it("no query or mutation cache entry exists after creating, listing and changing schools through the client", async () => {
@@ -253,18 +283,18 @@ describe("the temporary password stays out of logs, caches and error text", () =
     await queryClient.fetchQuery({ queryKey: ["platform", "schools", "detail", uuid(1)], queryFn: () => api.get(uuid(1)) })
     await api.create(body)
     const everything = JSON.stringify(queryClient.getQueryCache().getAll().map((q) => ({ key: q.queryKey, data: q.state.data }))) + JSON.stringify(queryClient.getMutationCache().getAll())
-    assert.ok(!everything.includes(TEMP_PASSWORD))
+    assert.ok(!everything.includes(REGISTRATION_CODE_PREFIX))
     assert.ok(!everything.includes(OWNER_TOKEN))
     queryClient.clear()
     assert.equal(queryClient.getQueryCache().getAll().length, 0, "sign-out clears everything held")
   })
 
-  it("an API error never carries request data or the password", async () => {
+  it("an API error never carries request data or a code", async () => {
     const api = createSchoolsApi(createApiClient({ fetchImpl: browserFetch(OWNER_TOKEN) }))
     await api.create(body)
     const error = await api.create(body).catch((e: unknown) => e)
     assert.ok(error instanceof ApiError)
-    assert.ok(!JSON.stringify(error, Object.getOwnPropertyNames(error)).includes(TEMP_PASSWORD))
-    assert.ok(!error.message.includes("a@logging.example"))
+    assert.ok(!JSON.stringify(error, Object.getOwnPropertyNames(error)).includes(REGISTRATION_CODE_PREFIX))
+    assert.ok(!error.message.includes("Logging Test"))
   })
 })

@@ -32,12 +32,21 @@ const OWNER_ACTIONS = [
   "OWNER_SESSIONS_REVOKED",
 ] as const
 
+/** School administrator self-registration with one-time codes (5), added by backend migration `20261211090000_add_registration_invitations`. */
+const REGISTRATION_ACTIONS = [
+  "REGISTRATION_INVITATION_CREATED",
+  "REGISTRATION_INVITATION_REVOKED",
+  "REGISTRATION_INVITATION_REGENERATED",
+  "SCHOOL_ADMIN_REGISTERED",
+  "SCHOOL_ADMIN_REGISTRATION_FAILED",
+] as const
+
 /**
- * Every audit action the backend records and accepts in `?action=`: its whole `PlatformAuditAction` enum (21 values), which `listAuditEventsQuerySchema` repeats
+ * Every audit action the backend records and accepts in `?action=`: its whole `PlatformAuditAction` enum (26 values), which `listAuditEventsQuerySchema` repeats
  * (`ACTIONS` in the backend's platform-audit.query.ts). The portal knows a label for each (`auditActionLabel`). An action the backend adds later is still SHOWN
  * (humanised): the response is parsed as a string, never as this list.
  */
-export const AUDIT_ACTIONS = [...SCHOOL_ACTIONS, ...OWNER_ACTIONS] as const
+export const AUDIT_ACTIONS = [...SCHOOL_ACTIONS, ...OWNER_ACTIONS, ...REGISTRATION_ACTIONS] as const
 export const AUDIT_ACTOR_TYPES = ["PLATFORM_OWNER", "SCHOOL_ADMIN", "SYSTEM"] as const
 /**
  * Every `targetType` the backend writes and accepts in `?targetType=`. `OWNER` is a platform owner's account (sign-in, sign-out, creation, password and session

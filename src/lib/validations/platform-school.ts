@@ -20,8 +20,6 @@ export const CREATE_SCHOOL_FIELDS = [
   "schoolName",
   "shortCode",
   "schoolType",
-  "adminName",
-  "adminEmail",
   "subscriptionPlan",
   "subscriptionStatus",
   "subscriptionStartDate",
@@ -42,14 +40,6 @@ export const makeCreateSchoolSchema = (todayUtc: string) =>
         .max(50, "Short code must not exceed 50 characters.")
         .refine((value) => SHORT_CODE_PATTERN.test(value.toUpperCase()), "Use letters, numbers, hyphens and underscores only."),
       schoolType: z.enum(SCHOOL_TYPES, { error: "Select a school type." }),
-      adminName: z.string().trim().min(1, "Administrator name is required.").max(200, "Administrator name must not exceed 200 characters."),
-      // Required: school administrators sign in with the school id and this e-mail, so a school without one could not be used.
-      adminEmail: z
-        .string()
-        .trim()
-        .min(1, { error: "Administrator email is required.", abort: true })
-        .max(254, "Email is too long.")
-        .refine((value) => z.email().safeParse(value).success, "Enter a valid email address."),
       subscriptionPlan: z
         .string()
         .trim()
@@ -69,14 +59,12 @@ export const makeCreateSchoolSchema = (todayUtc: string) =>
 
 export type CreateSchoolFormValues = z.infer<ReturnType<typeof makeCreateSchoolSchema>>
 
-/** The request body, exactly the backend's field names, with the same normalisation the backend applies (trim, upper-case code, lower-case e-mail). */
+/** The request body, exactly the backend's field names, with the same normalisation the backend applies (trim, upper-case code). No administrator is named: they register with the code. */
 export function toCreateSchoolRequest(values: CreateSchoolFormValues): CreateSchoolRequest {
   return {
     schoolName: values.schoolName.trim(),
     shortCode: values.shortCode.trim().toUpperCase(),
     schoolType: values.schoolType,
-    adminName: values.adminName.trim(),
-    adminEmail: values.adminEmail.trim().toLowerCase(),
     subscriptionPlan: values.subscriptionPlan.trim(),
     subscriptionStatus: values.subscriptionStatus,
     subscriptionStartDate: values.subscriptionStartDate.trim(),

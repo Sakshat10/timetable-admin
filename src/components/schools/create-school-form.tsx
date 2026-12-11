@@ -7,7 +7,7 @@ import { useQueryClient } from "@tanstack/react-query"
 import { useForm } from "react-hook-form"
 import { zodResolver } from "@hookform/resolvers/zod"
 import { LoaderCircle, TriangleAlert } from "lucide-react"
-import { AdministratorFields, SchoolInfoFields, SubscriptionFields } from "@/components/schools/create-school-fields"
+import { SchoolInfoFields, SubscriptionFields } from "@/components/schools/create-school-fields"
 import { CreatedSchoolResult } from "@/components/schools/created-school-result"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
@@ -39,8 +39,6 @@ const emptyValues = (today: string): CreateSchoolFormValues => ({
   schoolName: "",
   shortCode: "",
   schoolType: undefined as unknown as CreateSchoolFormValues["schoolType"],
-  adminName: "",
-  adminEmail: "",
   subscriptionPlan: "",
   subscriptionStatus: "TRIAL",
   subscriptionStartDate: today,
@@ -53,10 +51,10 @@ interface FormProblem {
 }
 
 /**
- * Creates a school through POST /api/platform/schools (the backend generates the school UUID and the temporary password).
+ * Creates a school through POST /api/platform/schools (the backend generates the school UUID and a one-time registration code; no administrator is created).
  *
- * The temporary password is the one secret in this app. It exists only in `created`, this component's state: it is NOT put in a React Query cache (creation is a
- * plain request, not a query or mutation, so no cache entry is made), not in storage, not in the URL, not in a log, and it is dropped when the owner finishes, starts
+ * The registration code is the one secret here. It exists only in `created`, this component's state: it is NOT put in a React Query cache (creation is a plain
+ * request, not a query or mutation, so no cache entry is made), not in storage, not in the URL, not in a log, and it is dropped when the owner finishes, starts
  * another school, or leaves the page. A reload starts with an empty form and sends nothing.
  */
 export function CreateSchoolForm() {
@@ -72,7 +70,7 @@ export function CreateSchoolForm() {
   // A second click, a second Enter or a double-tap must not send a second request while the first is in flight (state updates are asynchronous; a ref is not).
   const inFlight = useRef(false)
 
-  // Drop the credentials when the page is left. (With Cache Components a hidden route keeps its state, but its effects are cleaned up.)
+  // Drop the registration code when the page is left. (With Cache Components a hidden route keeps its state, but its effects are cleaned up.)
   useEffect(() => () => setCreated(null), [])
 
   async function onSubmit(values: CreateSchoolFormValues) {
@@ -115,7 +113,7 @@ export function CreateSchoolForm() {
     return {
       title: "We could not confirm whether the school was created",
       detail:
-        "The reply did not arrive or could not be understood. Before submitting again, look for this school in the Schools list. If it was created, its temporary password cannot be shown again. " +
+        "The reply did not arrive or could not be understood. Before submitting again, look for this school in the Schools list. If it was created, revoke its registration code on the school's page and generate a new one. " +
         "Submitting the same short code a second time is refused as a duplicate, so a repeat cannot create a second school.",
     }
   }
@@ -150,10 +148,7 @@ export function CreateSchoolForm() {
         <Section step={1} title="School information" description="How the school is identified on the platform. Its UUID is generated for you.">
           <SchoolInfoFields form={form} />
         </Section>
-        <Section step={2} title="Initial administrator" description="The person who will receive the school's first login.">
-          <AdministratorFields form={form} />
-        </Section>
-        <Section step={3} title="Subscription" description="Plan and access period.">
+        <Section step={2} title="Subscription" description="Plan and access period.">
           <SubscriptionFields form={form} />
         </Section>
       </fieldset>
@@ -166,7 +161,9 @@ export function CreateSchoolForm() {
           {submitting ? "Creating school…" : "Create School"}
         </Button>
       </div>
-      <p className="text-right text-xs text-muted-foreground">A temporary password is generated for the administrator and shown once, after the school is created.</p>
+      <p className="text-right text-xs text-muted-foreground">
+        A one-time registration code is generated and shown once, after the school is created. The school&apos;s administrator registers with it and chooses their own password.
+      </p>
     </form>
   )
 }

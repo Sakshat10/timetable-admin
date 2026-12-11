@@ -46,23 +46,6 @@ export function SchoolInfoFields({ form }: { form: Form }) {
   )
 }
 
-export function AdministratorFields({ form }: { form: Form }) {
-  const errors: FieldErrors<CreateSchoolFormValues> = form.formState.errors
-  return (
-    <div className="grid gap-4 sm:grid-cols-2">
-      <TextInputField id="create-admin-name" label="Administrator name" error={errors.adminName?.message} registration={form.register("adminName")} />
-      <TextInputField
-        id="create-admin-email"
-        label="Administrator email"
-        type="email"
-        hint="Required. The administrator signs in to the school with the school's UUID and this email."
-        error={errors.adminEmail?.message}
-        registration={form.register("adminEmail")}
-      />
-    </div>
-  )
-}
-
 export function SubscriptionFields({ form }: { form: Form }) {
   const errors: FieldErrors<CreateSchoolFormValues> = form.formState.errors
   return (

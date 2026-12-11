@@ -55,7 +55,15 @@ const AUDIT_ACTION_LABELS: Readonly<Record<string, string>> = {
   OWNER_DEACTIVATED: "Owner account deactivated",
   OWNER_REACTIVATED: "Owner account reactivated",
   OWNER_SESSIONS_REVOKED: "Owner sessions revoked",
+  REGISTRATION_INVITATION_CREATED: "Registration code issued",
+  REGISTRATION_INVITATION_REVOKED: "Registration code revoked",
+  REGISTRATION_INVITATION_REGENERATED: "New registration code issued",
+  SCHOOL_ADMIN_REGISTERED: "Administrator registered with a code",
+  SCHOOL_ADMIN_REGISTRATION_FAILED: "Administrator registration refused",
 }
+/** How an administrator is named on screen: their name, or their email when they registered without one (backend `name: null`). */
+export const adminDisplayName = (admin: { name: string | null; email: string }): string => (admin.name && admin.name.trim() !== "" ? admin.name : admin.email)
+
 export const auditActionLabel = (action: string): string => AUDIT_ACTION_LABELS[action] ?? humanise(action)
 
 const AUDIT_ACTOR_LABELS: Readonly<Record<string, string>> = { PLATFORM_OWNER: "Platform owner", SCHOOL_ADMIN: "School administrator", SYSTEM: "System" }

@@ -16,6 +16,8 @@ export const schoolKeys = {
   subscription: (id: string) => ["platform", "schools", "subscription", id] as const,
   admins: (id: string) => ["platform", "schools", "admins", id] as const,
   admin: (id: string, adminId: string) => ["platform", "schools", "admin", id, adminId] as const,
+  /** The school's registration invitation STATUS (never the code: generating one is a plain request, kept in component state only). */
+  invitation: (id: string) => ["platform", "schools", "invitation", id] as const,
 }
 
 /** Platform-wide aggregates, the audit trail and the health check each get their own family. */

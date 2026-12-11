@@ -18,7 +18,7 @@ import { OWNER_TOKEN, startMockBackend, type MockBackend } from "./helpers/mock-
 import { healthyHealth, opsResponder, type MockAuditEvent } from "./helpers/ops-backend.ts"
 import { school, uuid } from "./helpers/schools-backend.ts"
 
-// The audit filters match the backend's GET /api/platform/audit-events contract (its listAuditEventsQuerySchema, platform-audit.query.ts): all 21 actions, five target
+// The audit filters match the backend's GET /api/platform/audit-events contract (its listAuditEventsQuerySchema, platform-audit.query.ts): all 26 actions, five target
 // types, and a targetId that is a UUID or exactly 32 lowercase hex characters. Nothing the backend would refuse is sent, and nothing it sends crashes the page.
 
 // The backend's whole PlatformAuditAction enum, each with the targetType the backend WRITES for it. Written out so a change to the portal's list is a deliberate, reviewed one.
@@ -44,6 +44,12 @@ const BACKEND_EVENTS: readonly (readonly [action: string, targetType: string])[]
   ["OWNER_DEACTIVATED", "OWNER"],
   ["OWNER_REACTIVATED", "OWNER"],
   ["OWNER_SESSIONS_REVOKED", "OWNER"],
+  // school administrator self-registration (backend migration 20261211090000_add_registration_invitations)
+  ["REGISTRATION_INVITATION_CREATED", "SCHOOL"],
+  ["REGISTRATION_INVITATION_REVOKED", "SCHOOL"],
+  ["REGISTRATION_INVITATION_REGENERATED", "SCHOOL"],
+  ["SCHOOL_ADMIN_REGISTERED", "ADMIN"],
+  ["SCHOOL_ADMIN_REGISTRATION_FAILED", "SCHOOL"],
 ]
 const BACKEND_ACTIONS = BACKEND_EVENTS.map(([action]) => action)
 const BACKEND_TARGET_TYPES = ["SCHOOL", "ADMIN", "SUBSCRIPTION", "OWNER", "OWNER_LOGIN"]
@@ -78,6 +84,9 @@ beforeEach(() => {
   audit = BACKEND_EVENTS.map(([action, targetType], i) => {
     if (targetType === "OWNER_LOGIN") return event(i, { action, targetType, actorType: "SYSTEM", actorId: null, targetId: HASH, schoolId: null })
     if (targetType === "OWNER") return event(i, { action, targetType, targetId: uuid(9), schoolId: null })
+    // a registration is by the new administrator; a refused one by the SYSTEM (no actor), as the backend writes them
+    if (action === "SCHOOL_ADMIN_REGISTERED") return event(i, { action, targetType, actorType: "SCHOOL_ADMIN", actorId: uuid(1001), targetId: uuid(1001), schoolId: uuid(1) })
+    if (action === "SCHOOL_ADMIN_REGISTRATION_FAILED") return event(i, { action, targetType, actorType: "SYSTEM", actorId: null, schoolId: uuid(1) })
     return event(i, { action, targetType, schoolId: uuid(1) })
   })
   backend.requests.length = 0
@@ -90,10 +99,10 @@ const lastQuery = () => new URL(backend.requests.at(-1)!.url, "http://x").search
 const refusal = async (promise: Promise<unknown>) => promise.then(() => undefined, (e: unknown) => e)
 
 describe("the portal knows every backend audit action and target type", () => {
-  it("lists exactly the backend's 21 actions, once each", () => {
-    assert.equal(BACKEND_ACTIONS.length, 21)
+  it("lists exactly the backend's 26 actions, once each", () => {
+    assert.equal(BACKEND_ACTIONS.length, 26)
     assert.deepEqual([...AUDIT_ACTIONS], BACKEND_ACTIONS)
-    assert.equal(new Set(AUDIT_ACTIONS).size, 21)
+    assert.equal(new Set(AUDIT_ACTIONS).size, 26)
   })
 
   it("lists exactly the backend's five target types", () => {
@@ -101,8 +110,8 @@ describe("the portal knows every backend audit action and target type", () => {
     assert.deepEqual([...new Set(BACKEND_EVENTS.map(([, type]) => type))].sort(), [...BACKEND_TARGET_TYPES].sort(), "every target type is used by some action")
   })
 
-  it("has a written label for every action (none falls back to the humanised text) and all 21 are different", () => {
-    assert.equal(new Set(AUDIT_ACTIONS.map(auditActionLabel)).size, 21, "two actions share a label")
+  it("has a written label for every action (none falls back to the humanised text) and all 26 are different", () => {
+    assert.equal(new Set(AUDIT_ACTIONS.map(auditActionLabel)).size, 26, "two actions share a label")
     for (const action of AUDIT_ACTIONS) {
       const label = auditActionLabel(action)
       assert.ok(label !== "" && label !== action && !/_/.test(label), `${action} -> ${label}`)
@@ -112,6 +121,8 @@ describe("the portal knows every backend audit action and target type", () => {
     // the original twelve keep the labels they always had
     assert.equal(auditActionLabel("SCHOOL_REACTIVATED"), "School reactivated")
     assert.equal(auditActionLabel("ADMIN_PASSWORD_CHANGED"), "Administrator changed their password")
+    assert.equal(auditActionLabel("SCHOOL_ADMIN_REGISTERED"), "Administrator registered with a code")
+    assert.equal(auditActionLabel("REGISTRATION_INVITATION_REVOKED"), "Registration code revoked")
   })
 
   it("has a written, distinct label for every target type; OWNER_LOGIN reads as an attempted sign-in, not an owner", () => {
@@ -125,9 +136,9 @@ describe("the portal knows every backend audit action and target type", () => {
 
   it("the actor types are unchanged", () => assert.deepEqual([...AUDIT_ACTOR_TYPES], ["PLATFORM_OWNER", "SCHOOL_ADMIN", "SYSTEM"]))
 
-  it("every one of the 21 events comes through the API and parses, newest first, owner events with no school", async () => {
+  it("every one of the 26 events comes through the API and parses, newest first, owner events with no school", async () => {
     const result = await api().list({ limit: 200 })
-    assert.equal(result.total, 21)
+    assert.equal(result.total, 26)
     assert.deepEqual(new Set(result.items.map((e) => e.action)), new Set(BACKEND_ACTIONS))
     assert.ok(result.items.every((e, i, all) => i === 0 || all[i - 1]!.createdAt >= e.createdAt))
     for (const e of result.items.filter((item) => item.action.startsWith("OWNER_"))) {
@@ -140,7 +151,7 @@ describe("the portal knows every backend audit action and target type", () => {
 })
 
 describe("every action is selectable as a filter", () => {
-  it("the filter offers all 21 actions and all five target types, and the Audit Logs page builds its choices from exactly those", () => {
+  it("the filter offers all 26 actions and all five target types, and the Audit Logs page builds its choices from exactly those", () => {
     assert.deepEqual([...AUDIT_FILTERABLE_ACTIONS], BACKEND_ACTIONS)
     assert.deepEqual([...AUDIT_FILTERABLE_TARGET_TYPES], BACKEND_TARGET_TYPES)
     const page = readFileSync(join(import.meta.dirname, "../src/components/audit/audit-browser.tsx"), "utf8")
@@ -167,9 +178,9 @@ describe("every action is selectable as a filter", () => {
 })
 
 describe("every target type is selectable as a filter, each on its own", () => {
-  const expected: Record<string, number> = { SCHOOL: 3, ADMIN: 6, SUBSCRIPTION: 3, OWNER: 8, OWNER_LOGIN: 1 }
+  const expected: Record<string, number> = { SCHOOL: 7, ADMIN: 7, SUBSCRIPTION: 3, OWNER: 8, OWNER_LOGIN: 1 }
   for (const targetType of BACKEND_TARGET_TYPES) {
-    it(`targetType=${targetType}: the query carries it and every event returned has that target (${expected[targetType]} of 21)`, async () => {
+    it(`targetType=${targetType}: the query carries it and every event returned has that target (${expected[targetType]} of 26)`, async () => {
       const params = buildAuditParams(controls({ targetType }))
       assert.equal(params.targetType, targetType)
       const result = await api().list(params)
@@ -325,25 +336,27 @@ describe("existing filter behaviour is unchanged", () => {
     assert.deepEqual(Object.fromEntries(lastQuery()), { limit: "25", offset: "50", search: "school", action: "SCHOOL_SUSPENDED", actorType: "PLATFORM_OWNER", targetType: "SCHOOL", schoolId: uuid(1), from: "2026-12-01", to: "2026-12-31" })
   })
 
-  it("actor filter and the default view are unchanged (the failed sign-in's actor is SYSTEM)", async () => {
-    assert.equal((await api().list(buildAuditParams(controls({ actorType: "PLATFORM_OWNER" })))).total, 20)
-    assert.equal((await api().list(buildAuditParams(controls({ actorType: "SYSTEM" })))).total, 1)
+  it("actor filter and the default view are unchanged (a failed sign-in and a refused registration are by SYSTEM; a registration by the school administrator)", async () => {
+    assert.equal((await api().list(buildAuditParams(controls({ actorType: "PLATFORM_OWNER" })))).total, 23)
+    assert.equal((await api().list(buildAuditParams(controls({ actorType: "SYSTEM" })))).total, 2)
+    assert.equal((await api().list(buildAuditParams(controls({ actorType: "SCHOOL_ADMIN" })))).total, 1)
     assert.deepEqual(buildAuditParams(initialAuditControls), { limit: 25, offset: 0 })
   })
 
-  it("paging 25 at a time over the 21 events: one page, then an empty one; 10 at a time reaches every event", async () => {
-    assert.equal((await api().list(buildAuditParams(controls({ page: 1 })))).items.length, 21)
-    assert.equal((await api().list(buildAuditParams(controls({ page: 2 })))).items.length, 0)
+  it("paging 25 at a time over the 26 events: a full page, then the last one; 10 at a time reaches every event", async () => {
+    assert.equal((await api().list(buildAuditParams(controls({ page: 1 })))).items.length, 25)
+    assert.equal((await api().list(buildAuditParams(controls({ page: 2 })))).items.length, 1)
+    assert.equal((await api().list(buildAuditParams(controls({ page: 3 })))).items.length, 0)
     const seen = new Set<string>()
     for (const offset of [0, 10, 20]) for (const e of (await api().list({ limit: 10, offset })).items) seen.add(e.id)
-    assert.equal(seen.size, 21)
+    assert.equal(seen.size, 26)
   })
 
   it("search and date filters still work (search matches school events only: owner events have no school)", async () => {
     const found = await api().list(buildAuditParams(controls({ search: school(1).code })))
-    assert.equal(found.total, 12)
+    assert.equal(found.total, 17)
     assert.ok(found.items.every((e) => !e.action.startsWith("OWNER_")))
-    assert.equal((await api().list(buildAuditParams(controls({ from: "2026-12-09", to: "2026-12-09" })))).total, 21)
+    assert.equal((await api().list(buildAuditParams(controls({ from: "2026-12-09", to: "2026-12-09" })))).total, 26)
     assert.equal((await api().list(buildAuditParams(controls({ to: "2026-12-08" })))).total, 0)
   })
 

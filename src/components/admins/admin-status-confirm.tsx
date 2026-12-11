@@ -6,7 +6,7 @@ import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { schoolAdminsApi } from "@/lib/api/school-admins"
-import { accessCodeExplanation, describeApiError } from "@/lib/schools/labels"
+import { accessCodeExplanation, adminDisplayName, describeApiError } from "@/lib/schools/labels"
 import { adminDeactivatedNotice, adminNoChangeNotice, adminReactivatedNotice, isNoChange, onlyActiveAdminWarning } from "@/lib/schools/notices"
 import { AFTER_ADMIN_CHANGE, invalidateOwnerData } from "@/lib/schools/query"
 
@@ -27,7 +27,7 @@ export function AdminStatusConfirm({
   onOpenChange,
 }: {
   school: { id: string; name: string }
-  admin: { id: string; name: string; email: string }
+  admin: { id: string; name: string | null; email: string }
   action: AdminStatusAction
   activeAdminCount: number
   open: boolean
@@ -41,10 +41,10 @@ export function AdminStatusConfirm({
     onSuccess: ({ result }) => {
       void invalidateOwnerData(queryClient, AFTER_ADMIN_CHANGE)
       if (deactivating) {
-        const notice = adminDeactivatedNotice(admin.name, result.devicesSignedOut)
+        const notice = adminDeactivatedNotice(adminDisplayName(admin), result.devicesSignedOut)
         toast.success(notice.title, { description: notice.description })
       } else {
-        const { notice, stillRefused } = adminReactivatedNotice(admin.name, result.schoolAccess.allowed, accessCodeExplanation(result.schoolAccess.code))
+        const { notice, stillRefused } = adminReactivatedNotice(adminDisplayName(admin), result.schoolAccess.allowed, accessCodeExplanation(result.schoolAccess.code))
         if (stillRefused) toast.warning(notice.title, { description: notice.description })
         else toast.success(notice.title, { description: notice.description })
       }
@@ -53,7 +53,7 @@ export function AdminStatusConfirm({
     onError: (error) => {
       if (isNoChange(error)) {
         void invalidateOwnerData(queryClient, AFTER_ADMIN_CHANGE)
-        const notice = adminNoChangeNotice(action, admin.name)
+        const notice = adminNoChangeNotice(action, adminDisplayName(admin))
         toast.info(notice.title, { description: notice.description })
         onOpenChange(false)
       }
@@ -67,7 +67,7 @@ export function AdminStatusConfirm({
     <Dialog open={open} onOpenChange={(next) => (mutation.isPending && !next ? undefined : onOpenChange(next))}>
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
-          <DialogTitle>{deactivating ? `Deactivate ${admin.name}?` : `Reactivate ${admin.name}?`}</DialogTitle>
+          <DialogTitle>{deactivating ? `Deactivate ${adminDisplayName(admin)}?` : `Reactivate ${adminDisplayName(admin)}?`}</DialogTitle>
           <DialogDescription>
             {deactivating
               ? `${admin.email} will be signed out on every device and cannot sign in until you reactivate them. Nothing is deleted.`

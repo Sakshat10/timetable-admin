@@ -5,7 +5,7 @@ import { PAGE_SIZE, SEARCH_MAX_LENGTH, buildListParams, hasActiveFilters, initia
 import { accessCodeExplanation, accessCodeLabel, adminPasswordState, auditActionLabel, auditActorLabel, describeApiError, schoolTypeLabel } from "../src/lib/schools/labels.ts"
 import { schoolKeys, shouldRetryOwnerQuery } from "../src/lib/schools/query.ts"
 import { addDaysUtc, todayUtcIso } from "../src/lib/schools/dates.ts"
-import { backendFieldErrors, isRealCalendarDate, makeCreateSchoolSchema, toCreateSchoolRequest, type CreateSchoolFormValues } from "../src/lib/validations/platform-school.ts"
+import { CREATE_SCHOOL_FIELDS, backendFieldErrors, isRealCalendarDate, makeCreateSchoolSchema, toCreateSchoolRequest, type CreateSchoolFormValues } from "../src/lib/validations/platform-school.ts"
 
 describe("list query building", () => {
   it("starts with no filters and the first page", () => {
@@ -127,8 +127,6 @@ describe("create school validation (mirrors the backend contract)", () => {
     schoolName: "Greenfield High",
     shortCode: "GREENFIELD-HS",
     schoolType: "SECONDARY",
-    adminName: "Asha Rao",
-    adminEmail: "Asha@Greenfield.example",
     subscriptionPlan: "starter",
     subscriptionStatus: "TRIAL",
     subscriptionStartDate: "2026-12-06",
@@ -148,10 +146,9 @@ describe("create school validation (mirrors the backend contract)", () => {
     assert.equal(schema.safeParse(valid()).success, true)
   })
 
-  it("requires the administrator's email", () => {
-    assert.match(issues({ adminEmail: "" }).adminEmail ?? "", /required/)
-    assert.match(issues({ adminEmail: "   " }).adminEmail ?? "", /required/)
-    assert.match(issues({ adminEmail: "not-an-email" }).adminEmail ?? "", /valid email/)
+  it("names no administrator: they register with the school's one-time code (the form has no administrator fields)", () => {
+    assert.ok(!("adminEmail" in schema.shape) && !("adminName" in schema.shape))
+    assert.ok(!CREATE_SCHOOL_FIELDS.some((field) => field.startsWith("admin")))
   })
 
   it("accepts only the statuses the backend accepts at creation", () => {
@@ -181,17 +178,14 @@ describe("create school validation (mirrors the backend contract)", () => {
     assert.ok(issues({ subscriptionPlan: "bad plan!" }).subscriptionPlan)
     assert.ok(issues({ subscriptionPlan: "x".repeat(51) }).subscriptionPlan)
     assert.ok(issues({ schoolType: "UNIVERSITY" as never }).schoolType)
-    assert.ok(issues({ adminName: " " }).adminName)
   })
 
-  it("builds the backend request: its field names, trimmed, code upper-cased, e-mail lower-cased, and nothing extra", () => {
-    const request = toCreateSchoolRequest(valid({ schoolName: "  Greenfield High  ", shortCode: " greenfield-hs ", adminEmail: " Asha@Greenfield.example " }))
+  it("builds the backend request: its field names, trimmed, code upper-cased, and nothing extra", () => {
+    const request = toCreateSchoolRequest(valid({ schoolName: "  Greenfield High  ", shortCode: " greenfield-hs " }))
     assert.deepEqual(request, {
       schoolName: "Greenfield High",
       shortCode: "GREENFIELD-HS",
       schoolType: "SECONDARY",
-      adminName: "Asha Rao",
-      adminEmail: "asha@greenfield.example",
       subscriptionPlan: "starter",
       subscriptionStatus: "TRIAL",
       subscriptionStartDate: "2026-12-06",
@@ -200,7 +194,7 @@ describe("create school validation (mirrors the backend contract)", () => {
   })
 
   it("attaches backend field errors only to fields of this form", () => {
-    assert.deepEqual(backendFieldErrors({ shortCode: ["bad", "worse"], adminEmail: ["nope"], id: ["x"], "": ["general"] }), { shortCode: "bad", adminEmail: "nope" })
+    assert.deepEqual(backendFieldErrors({ shortCode: ["bad", "worse"], subscriptionPlan: ["nope"], adminEmail: ["old field"], id: ["x"], "": ["general"] }), { shortCode: "bad", subscriptionPlan: "nope" })
   })
 
   it("computes UTC dates for the form defaults", () => {

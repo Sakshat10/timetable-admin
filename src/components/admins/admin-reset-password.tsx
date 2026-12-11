@@ -8,7 +8,7 @@ import { CopyButton } from "@/components/shared/copy-button"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { schoolAdminsApi, type AdminPasswordReset } from "@/lib/api/school-admins"
-import { describeApiError, type ErrorDescription } from "@/lib/schools/labels"
+import { adminDisplayName, describeApiError, type ErrorDescription } from "@/lib/schools/labels"
 import { passwordResetSummary } from "@/lib/schools/notices"
 import { AFTER_ADMIN_CHANGE, invalidateOwnerData } from "@/lib/schools/query"
 
@@ -19,7 +19,7 @@ import { AFTER_ADMIN_CHANGE, invalidateOwnerData } from "@/lib/schools/query"
  * mutation, so no cache entry is made; the password is not put in storage, a URL, a toast or a log; it is shown only on request (Show) and copied only by an explicit
  * click; and it is dropped when the dialog is closed or this component unmounts. The backend does not store it either, so it cannot be shown again.
  */
-export function AdminResetPassword({ school, admin, onClose }: { school: { id: string; name: string }; admin: { id: string; name: string; email: string }; onClose: () => void }) {
+export function AdminResetPassword({ school, admin, onClose }: { school: { id: string; name: string }; admin: { id: string; name: string | null; email: string }; onClose: () => void }) {
   const queryClient = useQueryClient()
   const [result, setResult] = useState<AdminPasswordReset | null>(null)
   const [working, setWorking] = useState(false)
@@ -55,13 +55,13 @@ export function AdminResetPassword({ school, admin, onClose }: { school: { id: s
   }
 
   if (result) {
-    const lines = [`Administrator: ${result.adminName}`, `Email: ${result.adminEmail}`, `School ID (UUID): ${result.schoolId}`, `Temporary password: ${result.temporaryPassword}`].join("\n")
+    const lines = [`Administrator: ${result.adminName ?? result.adminEmail}`, `Email: ${result.adminEmail}`, `School ID (UUID): ${result.schoolId}`, `Temporary password: ${result.temporaryPassword}`].join("\n")
     return (
       <>
         <Dialog open onOpenChange={(open) => !open && setConfirmClose(true)}>
           <DialogContent className="sm:max-w-lg" onInteractOutside={(event) => event.preventDefault()}>
             <DialogHeader>
-              <DialogTitle>New temporary password for {result.adminName}</DialogTitle>
+              <DialogTitle>New temporary password for {result.adminName ?? result.adminEmail}</DialogTitle>
               <DialogDescription>{result.adminEmail}</DialogDescription>
             </DialogHeader>
             <div role="alert" className="flex items-start gap-2 rounded-lg border border-warning-foreground/30 bg-warning p-3 text-sm text-warning-foreground">
@@ -115,7 +115,7 @@ export function AdminResetPassword({ school, admin, onClose }: { school: { id: s
     <Dialog open onOpenChange={(open) => (working && !open ? undefined : !open && onClose())}>
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
-          <DialogTitle>Reset password for {admin.name}?</DialogTitle>
+          <DialogTitle>Reset password for {adminDisplayName(admin)}?</DialogTitle>
           <DialogDescription>
             A new temporary password is generated for {admin.email} and shown to you once. Their current password stops working, and they are signed out on every device. They must change
             the temporary password the first time they sign in.

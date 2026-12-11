@@ -5,7 +5,8 @@ import { ApiError, api, type ApiClientInstance } from "./client.ts"
 // cookie handling here. The response schemas mirror the backend contract (src/modules/platform-school, platform-subscription, platform-school-admin) and nothing more:
 // unknown extra fields are dropped on parse, and a reply that does not match is an "unexpected response" error, never a half-trusted object.
 //
-// The temporary password only ever exists in the `createSchool` result. This module never stores, logs or caches it; callers must keep it in component state only.
+// The one-time registration code only ever exists in the `create` and `generateInvitation` results. This module never stores, logs or caches it; callers must keep it in
+// component state only. The school's first administrator registers on the school app with the school ID and this code (backend POST /api/admin/register).
 
 export const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 export const isSchoolId = (value: unknown): value is string => typeof value === "string" && UUID_PATTERN.test(value)
@@ -50,9 +51,10 @@ const schoolCore = {
 export const schoolListItemSchema = z.object({ ...schoolCore, adminCount: z.number().int().nonnegative() })
 export type SchoolListItem = z.infer<typeof schoolListItemSchema>
 
+/** An administrator who registered with a registration code gave no name: `name` is null (show the email instead, see adminDisplayName). */
 export const schoolAdminSchema = z.object({
   id: schoolId,
-  name: z.string(),
+  name: z.string().nullable(),
   email: z.string(),
   isActive: z.boolean(),
   mustChangePassword: z.boolean(),
@@ -83,18 +85,34 @@ export type SchoolLifecycleResult = z.infer<typeof schoolLifecycleSchema>
 export const schoolSubscriptionViewSchema = z.object({ schoolId, schoolStatus: z.enum(SCHOOL_STATUSES), subscription: subscriptionSchema, access: accessSchema })
 export type SchoolSubscriptionView = z.infer<typeof schoolSubscriptionViewSchema>
 
-/** The ONE response that carries the temporary password. */
+export const INVITATION_STATUSES = ["NONE", "PENDING", "CONSUMED", "REVOKED", "EXPIRED"] as const
+export type InvitationStatus = (typeof INVITATION_STATUSES)[number]
+
+/** A school's registration invitation (backend GET .../registration-invitation): status and dates only, never the code or its hash. */
+export const registrationInvitationSchema = z.object({
+  schoolId,
+  status: z.enum(INVITATION_STATUSES),
+  createdAt: z.string().nullable(),
+  expiresAt: z.string().nullable(),
+  consumedAt: z.string().nullable(),
+  revokedAt: z.string().nullable(),
+  adminCount: z.number().int().nonnegative(),
+  canGenerate: z.boolean(),
+})
+export type RegistrationInvitation = z.infer<typeof registrationInvitationSchema>
+
+/** The same plus the one-time code: ONLY in the response that issues it (school creation, or POST .../registration-invitation). */
+export const issuedInvitationSchema = registrationInvitationSchema.extend({ status: z.literal("PENDING"), expiresAt: z.string(), registrationCode: z.string().min(1) })
+export type IssuedInvitation = z.infer<typeof issuedInvitationSchema>
+
+/** The ONE creation response, carrying the school's one-time registration code. No administrator is created: they register with the code. */
 export const createdSchoolSchema = z.object({
   schoolId,
   schoolName: z.string(),
   schoolCode: z.string(),
   schoolType: z.string(),
-  adminId: schoolId,
-  adminName: z.string(),
-  adminEmail: z.string(),
-  temporaryPassword: z.string().min(1),
-  mustChangePassword: z.boolean(),
   subscription: subscriptionSchema,
+  registrationInvitation: issuedInvitationSchema,
 })
 export type CreatedSchool = z.infer<typeof createdSchoolSchema>
 
@@ -120,8 +138,6 @@ export interface CreateSchoolRequest {
   schoolName: string
   shortCode: string
   schoolType: (typeof SCHOOL_TYPES)[number]
-  adminName: string
-  adminEmail: string
   subscriptionPlan: string
   subscriptionStatus: (typeof CREATABLE_SUBSCRIPTION_STATUSES)[number]
   subscriptionStartDate: string
@@ -159,9 +175,27 @@ export function createSchoolsApi(client: ApiClientInstance = api) {
       return (await client.get(schoolPath(id, "/admins"), { schema: z.array(schoolAdminSchema), signal })).data
     },
 
-    /** POST /api/platform/schools. The result is the only place the temporary password exists: keep it in component state, never in a cache, storage or log. */
+    /** POST /api/platform/schools. The result is the only place the registration code exists: keep it in component state, never in a cache, storage or log. */
     async create(body: CreateSchoolRequest): Promise<CreatedSchool> {
       return (await client.post("/api/platform/schools", { schema: createdSchoolSchema, body })).data
+    },
+
+    /** GET /api/platform/schools/:id/registration-invitation: whether the school's code is pending, consumed, expired or revoked. Never the code. */
+    async getInvitation(id: string, signal?: AbortSignal): Promise<RegistrationInvitation> {
+      return (await client.get(schoolPath(id, "/registration-invitation"), { schema: registrationInvitationSchema, signal })).data
+    },
+
+    /**
+     * POST /api/platform/schools/:id/registration-invitation: a NEW one-time code, shown once. Refused (409) while a code is pending (INVITATION_PENDING: revoke it first)
+     * or when the school already has an administrator (SCHOOL_HAS_ADMIN). Keep the result in component state only.
+     */
+    async generateInvitation(id: string): Promise<IssuedInvitation> {
+      return (await client.post(schoolPath(id, "/registration-invitation"), { schema: issuedInvitationSchema })).data
+    },
+
+    /** POST /api/platform/schools/:id/registration-invitation/revoke: the pending code stops working at once. 409 NO_PENDING_INVITATION when there is none. */
+    async revokeInvitation(id: string): Promise<RegistrationInvitation> {
+      return (await client.post(schoolPath(id, "/registration-invitation/revoke"), { schema: registrationInvitationSchema })).data
     },
 
     /** PATCH /api/platform/schools/:id/suspend. Resolves with the backend's message (shown to the owner as is) and the school. 409 NO_CHANGE rejects as an ApiError. */

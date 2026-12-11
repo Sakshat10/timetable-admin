@@ -14,7 +14,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel,
 import { Skeleton } from "@/components/ui/skeleton"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { schoolAdminsApi, type SchoolAdminRecord } from "@/lib/api/school-admins"
-import { adminPasswordState, describeApiError } from "@/lib/schools/labels"
+import { adminDisplayName, adminPasswordState, describeApiError } from "@/lib/schools/labels"
 import { OWNER_DATA_GC_MS, OWNER_DATA_STALE_MS, schoolKeys, shouldRetryOwnerQuery } from "@/lib/schools/query"
 import { formatDate } from "@/lib/utils/format"
 
@@ -54,7 +54,7 @@ export function SchoolAdministratorsSection({ school }: { school: { id: string; 
       ) : query.isError ? (
         <ErrorPanel error={describeApiError(query.error, "load the administrators")} onRetry={() => void query.refetch()} retrying={query.isFetching} />
       ) : query.data.length === 0 ? (
-        <p className="text-sm text-muted-foreground">This school has no administrators.</p>
+        <p className="text-sm text-muted-foreground">This school has no administrators yet. Its first administrator registers with the school&apos;s registration code.</p>
       ) : (
         <>
           <Table className="min-w-[760px]">
@@ -74,7 +74,7 @@ export function SchoolAdministratorsSection({ school }: { school: { id: string; 
             <TableBody>
               {query.data.map((admin) => (
                 <TableRow key={admin.id}>
-                  <TableCell className="font-medium">{admin.name}</TableCell>
+                  <TableCell className="font-medium">{admin.name ?? <span className="font-normal text-muted-foreground">Not given</span>}</TableCell>
                   <TableCell className="text-muted-foreground">{admin.email}</TableCell>
                   <TableCell>
                     <AdminActiveBadge active={admin.isActive} />
@@ -86,7 +86,7 @@ export function SchoolAdministratorsSection({ school }: { school: { id: string; 
                   <TableCell className="text-right">
                     <DropdownMenu>
                       <DropdownMenuTrigger asChild>
-                        <Button variant="ghost" size="icon-sm" aria-label={`Actions for ${admin.name}`}>
+                        <Button variant="ghost" size="icon-sm" aria-label={`Actions for ${adminDisplayName(admin)}`}>
                           <MoreHorizontal />
                         </Button>
                       </DropdownMenuTrigger>
@@ -121,7 +121,7 @@ export function SchoolAdministratorsSection({ school }: { school: { id: string; 
           </p>
         </>
       )}
-      {pending?.kind === "details" ? <AdminDetailsDialog schoolId={school.id} adminId={pending.admin.id} name={pending.admin.name} onClose={close} /> : null}
+      {pending?.kind === "details" ? <AdminDetailsDialog schoolId={school.id} adminId={pending.admin.id} name={adminDisplayName(pending.admin)} onClose={close} /> : null}
       {pending?.kind === "reset" ? <AdminResetPassword school={school} admin={pending.admin} onClose={close} /> : null}
       {pending && (pending.kind === "deactivate" || pending.kind === "reactivate") ? (
         <AdminStatusConfirm school={school} admin={pending.admin} action={pending.kind} activeAdminCount={activeCount} open onOpenChange={(open) => !open && close()} />

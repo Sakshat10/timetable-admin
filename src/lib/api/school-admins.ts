@@ -23,7 +23,7 @@ export type AdminActionResult = z.infer<typeof adminActionSchema>
 export const adminPasswordResetSchema = z.object({
   schoolId: z.string().regex(UUID_PATTERN),
   adminId: z.string().regex(UUID_PATTERN),
-  adminName: z.string(),
+  adminName: z.string().nullable(),
   adminEmail: z.string(),
   isActive: z.boolean(),
   temporaryPassword: z.string().min(1),

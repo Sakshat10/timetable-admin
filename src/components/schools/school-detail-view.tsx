@@ -8,6 +8,7 @@ import { PageHeader } from "@/components/layout/page-header"
 import { SchoolDetailActions } from "@/components/schools/school-detail-actions"
 import { SchoolAdministratorsSection } from "@/components/schools/school-admins-section"
 import { SchoolAuditSection, SchoolOverviewSection } from "@/components/schools/school-detail-sections"
+import { SchoolRegistrationSection } from "@/components/schools/school-registration-section"
 import { SchoolSubscriptionSection } from "@/components/schools/school-subscription-section"
 import { ErrorPanel } from "@/components/shared/error-panel"
 import { Button } from "@/components/ui/button"
@@ -33,7 +34,8 @@ function DetailSkeleton() {
 }
 
 /**
- * One school from GET /api/platform/schools/:id (the school, its subscription and access, and its recent audit events), plus its administrators from GET .../admins
+ * One school from GET /api/platform/schools/:id (the school, its subscription and access, and its recent audit events), its registration invitation status from
+ * GET .../registration-invitation, plus its administrators from GET .../admins
  * (loaded by the Administrators section, which also loads one administrator's details on request). `schoolId` is already known to be a UUID.
  */
 export function SchoolDetailView({ schoolId }: { schoolId: string }) {
@@ -74,6 +76,9 @@ export function SchoolDetailView({ schoolId }: { schoolId: string }) {
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
         <SchoolOverviewSection school={school} />
         <SchoolSubscriptionSection school={school} />
+        <div className="lg:col-span-2">
+          <SchoolRegistrationSection school={school} />
+        </div>
         <div className="lg:col-span-2">
           <SchoolAdministratorsSection school={school} />
         </div>

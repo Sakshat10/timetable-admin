@@ -122,11 +122,11 @@ describe("the temporary password", () => {
   const mentions = () => sources(SRC).filter((file) => /temporaryPassword/.test(stripComments(read(file)))).map(rel).sort()
 
   it("is mentioned only where it is received and shown", () => {
-    assert.deepEqual(mentions(), ["src/components/admins/admin-reset-password.tsx", "src/components/schools/created-school-result.tsx", "src/lib/api/school-admins.ts", "src/lib/api/schools.ts"])
+    assert.deepEqual(mentions(), ["src/components/admins/admin-reset-password.tsx", "src/lib/api/school-admins.ts"])
   })
 
   it("is never produced by a query or a mutation, written to a cache, a toast, a URL or a router", () => {
-    for (const name of ["src/components/admins/admin-reset-password.tsx", "src/components/schools/create-school-form.tsx", "src/components/schools/created-school-result.tsx"]) {
+    for (const name of ["src/components/admins/admin-reset-password.tsx", "src/components/schools/create-school-form.tsx", "src/components/schools/created-school-result.tsx", "src/components/schools/generate-registration-code.tsx"]) {
       const code = stripComments(read(join(ROOT, name)))
       assert.ok(!/\buseMutation\b|\buseQuery\b|useSuspenseQuery|setQueryData|setQueriesData|\.(fetchQuery|prefetchQuery|ensureQueryData)\(/.test(code), `${name} must use a plain request`)
       assert.ok(!/toast[.\w]*\([^)]*temporaryPassword/.test(code), `${name} must not toast the password`)
